@@ -27,3 +27,9 @@ Invitation-only onboarding: see [docs/ONBOARDING.md](docs/ONBOARDING.md). Instit
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): one-host Docker Compose deployment, operator commands, and what is relaxed compared with production.
 - [docs/SDK.md](docs/SDK.md): `IpnClient` for institutions, ISO 20022 helpers, `SyntheticBank`, and the `NetworkCheck` smoke test.
 - `runtime/`: `init.sh`, `quickstart.sh`, `faucet.sh`, `admin.sh` and `start.sh`. They work from a checkout or inside the image.
+
+## Institution dashboard (`dashboard/`)
+
+A read-only web view for each institution's staff on port 18440: overview, payments, reviews, settlement and
+reconciliation. Access is by an invitation link, then a password and an authenticator app. Every request re-checks the session,
+user and institution in the database, with nothing cached per session. See [docs/DASHBOARD.md](docs/DASHBOARD.md).

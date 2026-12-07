@@ -6,14 +6,15 @@ RUN cd engine && mvn -B -q package -DskipTests -pl ipn-app -am && mvn -B -q inst
 COPY signer signer
 COPY admin admin
 COPY client client
-RUN for m in signer admin client; do (cd $m && mvn -B -q package -Dmaven.test.skip); done
+COPY dashboard dashboard
+RUN for m in signer admin client dashboard; do (cd $m && mvn -B -q package -Dmaven.test.skip); done
 
 FROM eclipse-temurin:25-jdk-noble
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client openssl hostname && rm -rf /var/lib/apt/lists/* \
  && useradd --system --create-home --home-dir /var/lib/ipn --uid 10001 ipn
 COPY --from=build /src/engine/ipn-app/target/ipn-app.jar /opt/ipn/engine/ipn-app.jar
 COPY --from=build /src/engine/ipn-app/target/lib /opt/ipn/engine/lib
-COPY --from=build /src/signer/target/sandbox-signer-*.jar /src/admin/target/sandbox-admin-*.jar /src/client/target/sandbox-client-*.jar /opt/ipn/sandbox/
+COPY --from=build /src/signer/target/sandbox-signer-*.jar /src/admin/target/sandbox-admin-*.jar /src/client/target/sandbox-client-*.jar /src/dashboard/target/sandbox-dashboard-*.jar /opt/ipn/sandbox/
 COPY engine/ipn-schema/src/main/resources/db/migration /opt/ipn/migrations
 COPY runtime /opt/ipn/runtime
 COPY sql /opt/ipn/sql

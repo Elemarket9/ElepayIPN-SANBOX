@@ -27,6 +27,11 @@ done
 sleep 2
 echo "PASS: production gateways listening on $bind:18443 and $bind:18444"
 sbx com.elepay.sandbox.client.NetworkCheck "$state/bundles/SBX-ALPHA-BANK" "$state/bundles/SBX-BETA-WALLET" \
-  sandbox-authority-1 "$state/authority/authority-pq.spki" "$state/authority/authority-ec.spki" || fail "network check"
+  sandbox-authority-1 "$state/authority/authority-pq.spki" "$state/authority/authority-ec.spki" | tee "$state/network-check.out" || fail "network check"
+grep -q "PASS: payment to an unknown account" "$state/network-check.out" || fail "network check"
+uetr=$(grep -o "UETR [0-9a-f-]*" "$state/network-check.out" | head -1 | cut -d' ' -f2)
+invite_a=$("$root/runtime/admin.sh" "$state" dashboard-invite SBX-ALPHA-BANK treasury@alpha.example)
+invite_b=$("$root/runtime/admin.sh" "$state" dashboard-invite SBX-BETA-WALLET ops@beta.example)
+java -cp "$SANDBOX_CP" com.elepay.sandbox.dashboard.DashboardCheck "$invite_a" "$invite_b" "$state/server/gateway-ca.pem" "$uetr" || fail "dashboard check"
 grep -q "UNBACKED\|MISMATCH\|BROKEN_CHAIN\|INVALID_FUNDING" "$state/logs/witness.log" && fail "witness raised an alarm"
 echo "PASS: witness explains every balance"
