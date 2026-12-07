@@ -17,3 +17,7 @@ java -cp sandbox-signer.jar com.elepay.sandbox.signer.SignerDaemon /var/lib/ipn-
 # engine JVM: security.provider.N=com.elepay.sandbox.signer.SandboxSignerProvider /run/ipn-signer/signer.sock
 # IPN_RESPONSE_BACKEND=provider IPN_RESPONSE_PROVIDER=ElepaySandboxSigner IPN_RESPONSE_KEYSTORE_TYPE=SandboxSigner
 ```
+
+## Onboarding (`admin/`, `kit/`, `ops/`)
+
+Invitation-only onboarding: see [docs/ONBOARDING.md](docs/ONBOARDING.md). Institutions generate their own TLS and message keys with `kit/`. The operator issues client certificates with `ops/client-ca.sh` and registers institutions with `sandbox-admin`, which records the engine participant, certificate, attested key, gateway login and response keys in one transaction. Revocation goes through the engine's own emergency functions.
