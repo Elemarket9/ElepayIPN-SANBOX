@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SANDBOX ONLY. Starts the whole network from an initialised state directory, in production mode:
+#   finality signer + its sandbox signer, independent authority, witness, and for every onboarded institution its
+#   own sandbox signer, production gateway (mutual TLS on SANDBOX_BIND_IP:PORT) and production clearing worker.
+#   runtime/start.sh STATE_DIR          (runs in the foreground; any process exiting stops the network)
+# SANDBOX_BIND_IP: the literal interface address gateways listen on (default: the host's first address).
+set -euo pipefail
+. "$(dirname "$0")/env.sh" "${1:?state}"
+bind=${SANDBOX_BIND_IP:-$(hostname -I | awk '{print $1}')}
+run=$state/run logs=$state/logs; mkdir -p "$run" "$logs"
+pin=$state/secrets/signer.pin
+pids=()
+stop() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
+trap stop EXIT INT TERM
+launch() {   # name, then env assignments and the command
+  local name=$1; shift
+  ( exec env IPN_ENV=production IPN_NETWORK_ID=elepay-ipn-sandbox-v1 IPN_HEALTH_BIND=127.0.0.1 "$@" ) >"$logs/$name.log" 2>&1 &
+  pids+=($!)
+}
+signer() {   # name, key dir, aliases...
+  local name=$1 dir=$2; shift 2
+  launch "signer-$name" java -cp "$SANDBOX_SIGNER_JAR" com.elepay.sandbox.signer.SignerDaemon "$dir" "$run/$name.sock" "$pin" "$@"
+  printf 'security.provider.13=com.elepay.sandbox.signer.SandboxSignerProvider %s\n' "$run/$name.sock" > "$run/$name.security"
+  for _ in $(seq 1 100); do [[ -S "$run/$name.sock" ]] && return 0; sleep 0.1; done
+  echo "signer $name did not start; see $logs/signer-$name.log" >&2; return 1
+}
+db() { echo "${1}_URL=$SANDBOX_DB_URL" "${1}_USER=$2" "${1}_PASSWORD_FILE=$3"; }   # engine prefix, login, password file
+ipn() { local security=$1; shift; echo java ${security:+-Djava.security.properties=$security} -cp "$SANDBOX_CP" com.elepay.ipn.app.Ipn "$@"; }
+
+signer finality "$state/signer/_finality" finality-pq:ML-DSA-65 finality-ec:EC
+launch finality $(db IPN_FINALITY_DB sbx_finality "$state/secrets/finality.pw") IPN_FINALITY_KEY_ID=sandbox-finality-1 \
+  IPN_FINALITY_BACKEND=provider IPN_FINALITY_PROVIDER=ElepaySandboxSigner IPN_FINALITY_KEYSTORE_TYPE=SandboxSigner \
+  IPN_FINALITY_PIN_FILE="$pin" IPN_FINALITY_PQ_ALIAS=finality-pq IPN_FINALITY_EC_ALIAS=finality-ec \
+  $(ipn "$run/finality.security" finality-production)
+launch authority $(db IPN_AUTHORITY_DB sbx_authority "$state/secrets/authority.pw") IPN_AUTHORITY_ANCHOR_KEY_ID="$SANDBOX_ANCHOR_KEY_ID" \
+  IPN_AUTHORITY_ANCHOR_PQ="$SANDBOX_ANCHOR_PQ" IPN_AUTHORITY_ANCHOR_EC="$SANDBOX_ANCHOR_EC" $(ipn "" authority-production)
+launch witness $(db IPN_WITNESS_DB sbx_witness "$state/secrets/witness.pw") IPN_WITNESS_ANCHOR_KEY_ID="$SANDBOX_ANCHOR_KEY_ID" \
+  IPN_WITNESS_ANCHOR_PQ="$SANDBOX_ANCHOR_PQ" IPN_WITNESS_ANCHOR_EC="$SANDBOX_ANCHOR_EC" IPN_WITNESS_LOG="$state/witness/witness.log" $(ipn "" witness)
+
+index=0
+for portfile in "$state"/signer/*/gateway.port; do
+  [[ -e "$portfile" ]] || continue
+  dir=$(dirname "$portfile"); bank=$(basename "$dir"); lower=$(tr 'A-Z-' 'a-z_' <<<"$bank"); port=$(cat "$portfile")
+  signer "$bank" "$dir" response-pq:ML-DSA-65 response-ec:EC
+  launch "gateway-$bank" $(db IPN_GATEWAY_DB "sbx_gw_$lower" "$dir/$bank.gateway-password") IPN_GATEWAY_BIND="$bind:$port" \
+    IPN_TLS_KEYSTORE="$state/server/server.p12" IPN_TLS_TRUSTSTORE="$state/server/client-trust.p12" \
+    IPN_TLS_KEY_PASSWORD_FILE="$state/secrets/store.pass" IPN_TLS_TRUST_PASSWORD_FILE="$state/secrets/store.pass" \
+    IPN_RESPONSE_BACKEND=provider IPN_RESPONSE_PROVIDER=ElepaySandboxSigner IPN_RESPONSE_KEYSTORE_TYPE=SandboxSigner \
+    IPN_RESPONSE_PIN_FILE="$pin" IPN_RESPONSE_PQ_ALIAS=response-pq IPN_RESPONSE_EC_ALIAS=response-ec IPN_RESPONSE_KEY_ID="ipn-response-${bank,,}" \
+    $(ipn "$run/$bank.security" gateway-production "$bank")
+  launch "clearing-$bank" $(db IPN_DB ipn_app "$state/secrets/app.pw") IPN_HEALTH_PORT=$((9100 + index)) \
+    $(ipn "" clearing-production "$bank")
+  index=$((index + 1))
+done
+echo "ELEPAY IPN sandbox running: ${#pids[@]} processes, $index institution gateway(s) on $bind; logs in $logs"
+wait -n "${pids[@]}"; echo "a sandbox process exited; stopping the network (see $logs)" >&2; exit 1

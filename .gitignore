@@ -6,3 +6,6 @@
 *.key
 .env
 *.log
+deploy/.env
+*/target/
+client/target/

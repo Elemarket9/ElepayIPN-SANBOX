@@ -28,7 +28,7 @@ java kit/ParticipantKeygen.java "$work/response" response >/dev/null
 # Institution: its own TLS key and message keys; only the CSR and .spki files leave its machine.
 kit/client-certificate-request.sh SBX-ACME-BANK "$work/acme" >/dev/null 2>&1
 java kit/ParticipantKeygen.java "$work/acme" >/dev/null
-ops/client-ca.sh sign "$work/ca" "$work/acme/client.csr" "$work/acme/client.pem" >/dev/null 2>&1
+ops/client-ca.sh sign "$work/ca" "$work/acme/client.csr" "$work/acme/client.pem" SBX-ACME-BANK >/dev/null 2>&1
 
 token=$(admin invite SBX-ACME-BANK "Acme Sandbox Bank" BANK ops@acme.example 7)
 [[ "$token" == sbxinv_* ]] || fail "no invitation token"
