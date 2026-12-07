@@ -27,12 +27,34 @@ public final class DashboardCheck {
     private DashboardCheck() {}
     record Person(String email, String password, String secret, String cookie, long step) {}
 
-    public static void main(String[] args) throws Exception {
+    /**
+     * Stolen-session drill: {@code DashboardCheck --session INVITE_URL CA.pem} signs up and signs in, printing the session
+     * cookie; after the operator revokes the institution, {@code DashboardCheck --expect-refused BASE_URL CA.pem COOKIE}
+     * checks that the same cookie is refused on its next request.
+     */
+    static HttpClient client(String caPem) throws Exception {
         var ca = KeyStore.getInstance("PKCS12"); ca.load(null, null);
-        try (var in = Files.newInputStream(Path.of(args[2]))) { ca.setCertificateEntry("ca", CertificateFactory.getInstance("X.509").generateCertificate(in)); }
+        try (var in = Files.newInputStream(Path.of(caPem))) { ca.setCertificateEntry("ca", CertificateFactory.getInstance("X.509").generateCertificate(in)); }
         var tm = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); tm.init(ca);
         var tls = SSLContext.getInstance("TLSv1.3"); tls.init(null, tm.getTrustManagers(), null);
-        var http = HttpClient.newBuilder().sslContext(tls).proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER).build();
+        return HttpClient.newBuilder().sslContext(tls).proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    public static void main(String[] args) throws Exception {
+        if ("--session".equals(args[0])) {
+            var http = client(args[2]); URI base = URI.create(args[1]).resolve("/");
+            var p = signIn(http, base, signUp(http, args[1], "c-correct-horse-battery"), 0);
+            check(get(http, base, "/", p.cookie()).statusCode() == 200, "signed in");
+            System.out.println(p.cookie());
+            return;
+        }
+        if ("--expect-refused".equals(args[0])) {
+            var http = client(args[2]); URI base = URI.create(args[1]).resolve("/");
+            for (String page : new String[]{"/", "/payments", "/settlement"}) check(get(http, base, page, args[3]).statusCode() == 303, page + " still served after revocation");
+            System.out.println("PASS: a live dashboard session is refused on its next request once its institution is revoked (no per-session caching)");
+            return;
+        }
+        var http = client(args[2]);
         URI base = URI.create(args[0]).resolve("/");
 
         Person a = signUp(http, args[0], "a-correct-horse-battery"), b = signUp(http, args[1], "b-correct-horse-battery");

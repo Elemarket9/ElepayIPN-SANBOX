@@ -33,3 +33,9 @@ Invitation-only onboarding: see [docs/ONBOARDING.md](docs/ONBOARDING.md). Instit
 A read-only web view for each institution's staff on port 18440: overview, payments, reviews, settlement and
 reconciliation. Access is by an invitation link, then a password and an authenticator app. Every request re-checks the session,
 user and institution in the database, with nothing cached per session. See [docs/DASHBOARD.md](docs/DASHBOARD.md).
+
+## Security evaluation (`tests/security.sh`)
+
+Covers isolation attacks between institutions, revocation, a crash drill (SIGKILL of every service and the database),
+and backup and restore. It runs in CI on every pull request. Rules of engagement for outside penetration testers and the
+findings so far are in [docs/SECURITY-EVALUATION.md](docs/SECURITY-EVALUATION.md).
