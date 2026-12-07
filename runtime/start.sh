@@ -37,6 +37,10 @@ launch authority $(db IPN_AUTHORITY_DB sbx_authority "$state/secrets/authority.p
 launch witness $(db IPN_WITNESS_DB sbx_witness "$state/secrets/witness.pw") IPN_WITNESS_ANCHOR_KEY_ID="$SANDBOX_ANCHOR_KEY_ID" \
   IPN_WITNESS_ANCHOR_PQ="$SANDBOX_ANCHOR_PQ" IPN_WITNESS_ANCHOR_EC="$SANDBOX_ANCHOR_EC" IPN_WITNESS_LOG="$state/witness/witness.log" $(ipn "" witness)
 
+launch dashboard DASHBOARD_BIND="$bind:${SANDBOX_DASHBOARD_PORT:-18440}" DASHBOARD_KEYSTORE="$state/server/server.p12" \
+  DASHBOARD_KEYSTORE_PASSWORD_FILE="$state/secrets/store.pass" DASHBOARD_DB_URL="$SANDBOX_DB_URL" DASHBOARD_DB_USER=sbx_dashboard \
+  DASHBOARD_DB_PASSWORD_FILE="$state/secrets/dashboard.pw" java -cp "$SANDBOX_CP" com.elepay.sandbox.dashboard.Dashboard
+
 index=0
 for portfile in "$state"/signer/*/gateway.port; do
   [[ -e "$portfile" ]] || continue

@@ -39,6 +39,7 @@ import java.util.UUID;
  * revoke-invite PARTICIPANT REASON                          withdraw an unused invitation
  * revoke PARTICIPANT REASON                                 disable gateway, revoke credentials and response keys
  * list                                                      institutions and open invitations
+ * dashboard-invite PARTICIPANT EMAIL [DAYS]               prints a one-time dashboard sign-up link (SANDBOX_DASHBOARD_URL)
  * quickstart PARTICIPANT "LEGAL NAME" TYPE GATEWAY_URL BUNDLE_DIR
  *                                                         sandbox shortcut: generate everything for the institution
  *                                                         and hand back a ready-to-use bundle (see docs/QUICKSTART.md)
@@ -67,6 +68,10 @@ public final class SandboxAdmin {
             case "revoke-invite" -> { need(args, 3); revokeInvite(owner(), args[1], args[2]); System.out.println("invitation withdrawn"); }
             case "revoke" -> { need(args, 3); revoke(owner(), emergency(), args[1], args[2]); System.out.println("access revoked for " + args[1]); }
             case "list" -> list(owner());
+            case "dashboard-invite" -> {
+                if (args.length != 3 && args.length != 4) throw new IllegalArgumentException("dashboard-invite PARTICIPANT EMAIL [DAYS]");
+                System.out.println(dashboardInvite(owner(), args[1], args[2], args.length == 4 ? Integer.parseInt(args[3]) : 7));
+            }
             case "quickstart" -> { need(args, 6); System.out.println(quickstart(args[1], args[2], args[3], java.net.URI.create(args[4]), Path.of(args[5]))); }
             default -> { System.err.println("Usage: invite | register | revoke-invite | revoke | list (see class documentation)"); System.exit(2); }
         }
@@ -100,6 +105,18 @@ public final class SandboxAdmin {
             event(owner, "INVITE_REVOKED", participant, reason);
             owner.commit();
         }
+    }
+
+    /** One-time dashboard sign-up link for a person at an onboarded institution; only the token's SHA-256 is stored. */
+    public static String dashboardInvite(Connection owner, String participant, String email, int days) throws Exception {
+        if (days < 1 || days > 30) throw new IllegalArgumentException("invitation lifetime must be 1 to 30 days");
+        byte[] raw = new byte[32]; new SecureRandom().nextBytes(raw);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        try (owner; var p = owner.prepareStatement("INSERT INTO sandbox.dashboard_invites(id,participant,email,token_sha256,expires_at) VALUES(?,?,lower(?),?,clock_timestamp()+?*interval '1 day')")) {
+            p.setObject(1, UUID.randomUUID()); p.setString(2, participant); p.setString(3, email); p.setBytes(4, sha256(token.getBytes(StandardCharsets.US_ASCII))); p.setInt(5, days);
+            p.executeUpdate();
+        }
+        return required("SANDBOX_DASHBOARD_URL") + "/accept?t=" + token;
     }
 
     // ---------------------------------------------------------------- registration

@@ -17,7 +17,7 @@ On first start the network container:
 2. with `SANDBOX_DEMO=1`, quick-starts `SBX-DEMO-BANK` (port 18443) and `SBX-DEMO-WALLET` (18444) and gives each GH₵10 million;
 3. with `SANDBOX_SYNTHETIC=1`, runs both as simulated banks that answer payments and name lookups.
 
-Open ports 18443–18462 to testers only, and keep everything else closed. The database listens on 127.0.0.1 inside the containers' shared network namespace and is never published.
+Open port 18440 (dashboard, see [DASHBOARD.md](DASHBOARD.md)) and ports 18443–18462 to testers only, and keep everything else closed. The database listens on 127.0.0.1 inside the containers' shared network namespace and is never published.
 
 ## Operate
 Run inside the network container (`docker compose exec network bash`):
