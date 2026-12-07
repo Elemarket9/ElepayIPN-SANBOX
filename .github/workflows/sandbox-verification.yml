@@ -67,9 +67,11 @@ jobs:
         run: |
           set -euo pipefail
           docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci -f - < sql/install-sandbox-onboarding.sql
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci -f - < sql/install-sandbox-funding.sql
           (cd admin && mvn -B package && mvn -B -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt)
           export ADMIN_CP="admin/target/classes:$(cat admin/target/cp.txt)"
           export SANDBOX_PSQL="docker exec -i $POSTGRES_CONTAINER psql -X -q -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci"
           export SANDBOX_DB_URL=jdbc:postgresql://127.0.0.1:5432/elepay_ipn_sandbox_ci
           export SANDBOX_OWNER_DB_USER=ipn_owner SANDBOX_OWNER_DB_PASSWORD=disposable-ci-only
           bash tests/onboarding.sh
+          bash tests/funding.sh
