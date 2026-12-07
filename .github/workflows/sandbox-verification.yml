@@ -38,6 +38,14 @@ jobs:
           java -cp "$cp" com.elepay.ipn.verification.ArchitectureChecks .
           java -cp "$cp" com.elepay.ipn.verification.ConfigurationChecks .
           java -cp "$cp" com.elepay.ipn.verification.SecurityChecks
+      - name: Sandbox signer behind the engine's production provider backend
+        run: |
+          set -euo pipefail
+          (cd engine && mvn -B -q install -DskipTests -pl ipn-kernel -am)
+          cd signer
+          mvn -B package
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt -Dmdep.includeScope=test
+          java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" com.elepay.sandbox.signer.SignerChecks
       - name: Verify isolated synthetic funding policy on a fresh database
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
