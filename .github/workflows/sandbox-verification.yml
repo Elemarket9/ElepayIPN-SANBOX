@@ -1,0 +1,53 @@
+name: Sandbox foundation verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: elepay_ipn_sandbox_ci
+          POSTGRES_USER: ipn_owner
+          POSTGRES_PASSWORD: disposable-ci-only
+        options: >-
+          --health-cmd "pg_isready -U ipn_owner -d elepay_ipn_sandbox_ci"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify pinned engine and compile
+        run: |
+          bash scripts/verify-engine.sh
+          cd engine
+          mvn -B clean package
+          cp="ipn-verification/target/test-classes:$(cat ipn-verification/target/classpath.txt)"
+          java -cp "$cp" com.elepay.ipn.verification.ArchitectureChecks .
+          java -cp "$cp" com.elepay.ipn.verification.ConfigurationChecks .
+          java -cp "$cp" com.elepay.ipn.verification.SecurityChecks
+      - name: Verify isolated synthetic funding policy on a fresh database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg=(docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci)
+          "${pg[@]}" -c "CREATE ROLE ipn_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; CREATE ROLE ipn_maker NOLOGIN; CREATE ROLE ipn_checker NOLOGIN; CREATE ROLE ipn_emergency NOLOGIN"
+          for migration in engine/ipn-schema/src/main/resources/db/migration/V*.sql; do
+            "${pg[@]}" --single-transaction -f - < "$migration"
+          done
+          "${pg[@]}" -c "INSERT INTO public.ipn_network_identity(network_id) VALUES ('elepay-ipn-sandbox-v1')"
+          "${pg[@]}" -f - < sql/install-sandbox-cap.sql
+          "${pg[@]}" -f - < tests/liquidity-cap.sql

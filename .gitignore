@@ -1,0 +1,8 @@
+/local/
+/secrets/
+*.pk8
+*.p12
+*.jks
+*.key
+.env
+*.log
