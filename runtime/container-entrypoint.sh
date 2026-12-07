@@ -4,9 +4,20 @@
 #   SANDBOX_DEMO=1        on first start, quick-start two demo institutions and give each test money
 #   SANDBOX_SYNTHETIC=1   also run the demo institutions as simulated banks answering payments and lookups
 set -euo pipefail
-state=/var/lib/ipn/state
-for _ in $(seq 1 120); do [[ -s /shared/db-root.pem ]] && pg_isready -q -h 127.0.0.1 -p "${SANDBOX_DB_PORT:-5432}" && break; sleep 1; done
-export SANDBOX_DB_ROOTCERT=/shared/db-root.pem
+state=/var/lib/ipn/state; mkdir -p "$state"
+port=${SANDBOX_DB_PORT:-5432}
+for _ in $(seq 1 120); do pg_isready -q -h 127.0.0.1 -p "$port" && break; sleep 1; done
+# The database's certificate, read once over the shared loopback (this container shares the database's network
+# namespace), then pinned: later connections use sslmode=verify-full against it.
+export SANDBOX_DB_ROOTCERT=$state/db-root.pem
+if [[ ! -s "$SANDBOX_DB_ROOTCERT" ]]; then
+  for _ in $(seq 1 60); do
+    openssl s_client -starttls postgres -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 > "$SANDBOX_DB_ROOTCERT.tmp" 2>/dev/null && break
+    sleep 1
+  done
+  [[ -s "$SANDBOX_DB_ROOTCERT.tmp" ]] || { echo "database does not offer TLS" >&2; exit 1; }
+  mv "$SANDBOX_DB_ROOTCERT.tmp" "$SANDBOX_DB_ROOTCERT"
+fi
 host=${SANDBOX_PUBLIC_HOST:-auto}; [[ "$host" == auto ]] && host=$(hostname -I | awk '{print $1}')
 if [[ ! -e "$state/sandbox.env" ]]; then
   /opt/ipn/runtime/init.sh "$state" "$host"

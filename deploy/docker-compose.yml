@@ -16,7 +16,6 @@ services:
     command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
     volumes:
       - db:/var/lib/postgresql
-      - shared:/shared
       - ./postgres-tls.sh:/docker-entrypoint-initdb.d/00-tls.sh:ro
     ports:
       - "${SANDBOX_GATEWAY_PORTS:-18443-18462}:${SANDBOX_GATEWAY_PORTS:-18443-18462}"
@@ -39,8 +38,6 @@ services:
       SANDBOX_FAUCET_ALLOWANCE: ${SANDBOX_FAUCET_ALLOWANCE:-50000000}
     volumes:
       - state:/var/lib/ipn/state
-      - shared:/shared:ro
 volumes:
   db: {}
   state: {}
-  shared: {}
