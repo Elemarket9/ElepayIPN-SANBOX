@@ -6,7 +6,9 @@
 #      restart, and prove no acknowledged payment is lost, no hold is left and money is conserved;
 #   4. backup and restore: pg_dump, restore into a new database, compare the books and run the witness on the copy.
 # Needs what tests/network.sh needs. Optional: SANDBOX_DB_CRASH and SANDBOX_DB_RESTART, shell commands that crash and
-# restart PostgreSQL (for example "pg_ctl -D DATA stop -m immediate" and "pg_ctl -D DATA start -w").
+# restart PostgreSQL (for example "pg_ctl -D DATA stop -m immediate" and "pg_ctl -D DATA start -w"), and
+# SANDBOX_PG_TOOLS, a prefix that runs psql/pg_dump/pg_restore next to the server so their version matches it
+# (for example "docker exec -i -e PGUSER -e PGPASSWORD CONTAINER").
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); . "$root/runtime/common.sh"
 state=${SANDBOX_TEST_STATE:-$(mktemp -d)}
@@ -27,6 +29,7 @@ start_network() {   # ports to wait for
   fail "network did not come up"
 }
 bundle() { echo "$state/bundles/$1"; }
+pgtool() { ${SANDBOX_PG_TOOLS:-} "$@"; }
 alarms() { grep -h "^WITNESS " "$state"/logs/witness*.log 2>/dev/null || true; }
 
 "$root/runtime/init.sh" "$state" "$bind" >/dev/null || fail "init"
@@ -69,7 +72,7 @@ t1=$(date +%s%N)
 grep -q "skipping revoked institution SBX-GAMMA-BANK" "$state/start.out" || fail "revoked institution not skipped on restart"
 echo "PASS: network back in $(( (t1 - t0) / 1000000 )) ms, without the revoked institution"
 diagnose() {
-  psql -h 127.0.0.1 -p "$SANDBOX_DB_PORT" -d "$SANDBOX_DB_NAME" -X -c "SELECT state, sender, receiver, count(*), sum(amount), min(created_at), max(created_at) FROM transfers WHERE state NOT IN ('SETTLED_FINAL','REJECTED') GROUP BY 1,2,3" \
+  pgtool psql -h 127.0.0.1 -p "$SANDBOX_DB_PORT" -d "$SANDBOX_DB_NAME" -X -c "SELECT state, sender, receiver, count(*), sum(amount), min(created_at), max(created_at) FROM transfers WHERE state NOT IN ('SETTLED_FINAL','REJECTED') GROUP BY 1,2,3" \
     -c "SELECT participant, available, reserved FROM positions" \
     -c "SELECT e.recipient, e.kind, count(*) FROM participant_event e JOIN transfers t ON t.id=e.transfer WHERE t.state NOT IN ('SETTLED_FINAL','REJECTED') GROUP BY 1,2" \
     -c "SELECT recipient, max(sequence) FROM participant_event GROUP BY 1" -c "SELECT * FROM participant_event_cursor" \
@@ -87,12 +90,12 @@ echo "PASS: witness explains every balance after the crash"
 
 # 4. Backup and restore.
 pgc=(-h 127.0.0.1 -p "$SANDBOX_DB_PORT")
-pg_dump "${pgc[@]}" -d "$SANDBOX_DB_NAME" -Fc -f "$state/backup.dump" || fail "pg_dump"
+pgtool pg_dump "${pgc[@]}" -d "$SANDBOX_DB_NAME" -Fc > "$state/backup.dump" || fail "pg_dump"
 restore=${SANDBOX_DB_NAME}_restore
-dropdb "${pgc[@]}" --if-exists "$restore" && createdb "${pgc[@]}" "$restore"
-pg_restore "${pgc[@]}" -d "$restore" --exit-on-error "$state/backup.dump" || fail "pg_restore"
+pgtool psql "${pgc[@]}" -d postgres -X -q -c "DROP DATABASE IF EXISTS $restore" -c "CREATE DATABASE $restore" || fail "create restore database"
+pgtool pg_restore "${pgc[@]}" -d "$restore" --exit-on-error < "$state/backup.dump" || fail "pg_restore"
 books="SELECT (SELECT count(*) FROM journal)||'|'||(SELECT count(*) FROM transfers)||'|'||(SELECT sum(opening) FROM positions)||'|'||(SELECT md5(string_agg(t::text, ',' ORDER BY t::text)) FROM chain_head t)"
-live=$(psql "${pgc[@]}" -d "$SANDBOX_DB_NAME" -Atc "$books"); copy=$(psql "${pgc[@]}" -d "$restore" -Atc "$books")
+live=$(pgtool psql "${pgc[@]}" -d "$SANDBOX_DB_NAME" -Atc "$books"); copy=$(pgtool psql "${pgc[@]}" -d "$restore" -Atc "$books")
 [[ "$live" == "$copy" ]] || fail "restored books differ: $live vs $copy"
 url=${SANDBOX_DB_URL/\/$SANDBOX_DB_NAME\?/\/$restore\?}
 ( exec env IPN_ENV=production IPN_NETWORK_ID=elepay-ipn-sandbox-v1 IPN_HEALTH_BIND=127.0.0.1 IPN_HEALTH_PORT=9199 \

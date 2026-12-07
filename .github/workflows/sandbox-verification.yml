@@ -80,7 +80,7 @@ jobs:
   security:
     # Security evaluation pack (tests/security.sh): isolation attacks in both directions, revocation of credentials
     # and of a live dashboard session, a crash drill that SIGKILLs every service and the database mid-burst, and a
-    # backup restored into a new database and checked by the witness. PostgreSQL 16 matches the runner's pg_dump.
+    # backup restored into a new database and checked by the witness. Database tools run inside the database container.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -103,7 +103,7 @@ jobs:
           pw=$(openssl rand -hex 24); echo "::add-mask::$pw"; echo "PGPASSWORD=$pw" >> "$GITHUB_ENV"
           docker run -d --name sbxpg --network host -e POSTGRES_USER=sbx_owner -e POSTGRES_PASSWORD="$pw" \
             -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 -v "$PWD/deploy/postgres-tls.sh:/docker-entrypoint-initdb.d/00-tls.sh:ro" \
-            postgres:16 -c listen_addresses=127.0.0.1 -c port=55888
+            postgres:18 -c listen_addresses=127.0.0.1 -c port=55888
           for i in $(seq 1 120); do
             if openssl s_client -starttls postgres -connect 127.0.0.1:55888 </dev/null 2>/dev/null | openssl x509 > "$RUNNER_TEMP/db-root.pem" 2>/dev/null; then break; fi
             sleep 1
@@ -113,8 +113,8 @@ jobs:
         run: |
           set -euo pipefail
           export PGUSER=sbx_owner SANDBOX_DB_PORT=55888 SANDBOX_DB_ROOTCERT="$RUNNER_TEMP/db-root.pem" SANDBOX_TEST_STATE="$RUNNER_TEMP/state"
-          export SANDBOX_DB_CRASH="docker kill sbxpg"
-          export SANDBOX_DB_RESTART="docker start sbxpg && for i in \$(seq 1 60); do pg_isready -q -h 127.0.0.1 -p 55888 && break; sleep 1; done"
+          export SANDBOX_DB_CRASH="docker kill sbxpg" SANDBOX_PG_TOOLS="docker exec -i -e PGUSER -e PGPASSWORD sbxpg"
+          export SANDBOX_DB_RESTART="docker start sbxpg && for i in \$(seq 1 60); do docker exec sbxpg pg_isready -q -h 127.0.0.1 -p 55888 && break; sleep 1; done"
           bash tests/security.sh
       - name: Service logs on failure
         if: failure()
