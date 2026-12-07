@@ -8,13 +8,19 @@ set -euo pipefail
 . "$(dirname "$0")/env.sh" "${1:?state}"
 bind=${SANDBOX_BIND_IP:-$(hostname -I | awk '{print $1}')}
 run=$state/run logs=$state/logs; mkdir -p "$run" "$logs"
+# After a crash, sockets from the previous run are left behind; without this a signer would look ready before it is.
+rm -f "$run"/*.sock
 pin=$state/secrets/signer.pin
 pids=()
 stop() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
 trap stop EXIT INT TERM
 launch() {   # name, then env assignments and the command
   local name=$1; shift
-  ( exec env IPN_ENV=production IPN_NETWORK_ID=elepay-ipn-sandbox-v1 IPN_HEALTH_BIND=127.0.0.1 "$@" ) >"$logs/$name.log" 2>&1 &
+  # Every service starts at once; on a small VM the first database connections can take longer than the engine's
+  # 5-second defaults. The pool's wait is also the driver's login timeout, so both are raised (engine maximums 60 s).
+  ( exec env IPN_ENV=production IPN_NETWORK_ID=elepay-ipn-sandbox-v1 IPN_HEALTH_BIND=127.0.0.1 \
+      IPN_DB_CONNECT_TIMEOUT_SECONDS="${SANDBOX_DB_CONNECT_TIMEOUT_SECONDS:-30}" \
+      IPN_DB_POOL_CONNECTION_TIMEOUT_MS="${SANDBOX_DB_POOL_CONNECTION_TIMEOUT_MS:-30000}" "$@" ) >"$logs/$name.log" 2>&1 &
   pids+=($!)
 }
 signer() {   # name, key dir, aliases...
@@ -41,10 +47,14 @@ launch dashboard DASHBOARD_BIND="$bind:${SANDBOX_DASHBOARD_PORT:-18440}" DASHBOA
   DASHBOARD_KEYSTORE_PASSWORD_FILE="$state/secrets/store.pass" DASHBOARD_DB_URL="$SANDBOX_DB_URL" DASHBOARD_DB_USER=sbx_dashboard \
   DASHBOARD_DB_PASSWORD_FILE="$state/secrets/dashboard.pw" java -cp "$SANDBOX_CP" com.elepay.sandbox.dashboard.Dashboard
 
+# Revoked institutions keep their files but get no gateway or worker: their login is closed, and one process failing
+# to connect would otherwise stop the whole network on the next restart.
+revoked=$(sbx com.elepay.sandbox.admin.SandboxAdmin revoked)
 index=0
 for portfile in "$state"/signer/*/gateway.port; do
   [[ -e "$portfile" ]] || continue
   dir=$(dirname "$portfile"); bank=$(basename "$dir"); lower=$(tr 'A-Z-' 'a-z_' <<<"$bank"); port=$(cat "$portfile")
+  if grep -qx -- "$bank" <<<"$revoked"; then echo "skipping revoked institution $bank"; continue; fi
   signer "$bank" "$dir" response-pq:ML-DSA-65 response-ec:EC
   launch "gateway-$bank" $(db IPN_GATEWAY_DB "sbx_gw_$lower" "$dir/$bank.gateway-password") IPN_GATEWAY_BIND="$bind:$port" \
     IPN_TLS_KEYSTORE="$state/server/server.p12" IPN_TLS_TRUSTSTORE="$state/server/client-trust.p12" \

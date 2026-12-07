@@ -39,6 +39,7 @@ import java.util.UUID;
  * revoke-invite PARTICIPANT REASON                          withdraw an unused invitation
  * revoke PARTICIPANT REASON                                 disable gateway, revoke credentials and response keys
  * list                                                      institutions and open invitations
+ * revoked                                                   revoked institutions, one per line (used by runtime/start.sh)
  * dashboard-invite PARTICIPANT EMAIL [DAYS]               prints a one-time dashboard sign-up link (SANDBOX_DASHBOARD_URL)
  * quickstart PARTICIPANT "LEGAL NAME" TYPE GATEWAY_URL BUNDLE_DIR
  *                                                         sandbox shortcut: generate everything for the institution
@@ -68,6 +69,12 @@ public final class SandboxAdmin {
             case "revoke-invite" -> { need(args, 3); revokeInvite(owner(), args[1], args[2]); System.out.println("invitation withdrawn"); }
             case "revoke" -> { need(args, 3); revoke(owner(), emergency(), args[1], args[2]); System.out.println("access revoked for " + args[1]); }
             case "list" -> list(owner());
+            case "revoked" -> {
+                try (var c = owner(); var st = c.createStatement();
+                     var r = st.executeQuery("SELECT participant FROM sandbox.institutions WHERE access_revoked_at IS NOT NULL ORDER BY 1")) {
+                    while (r.next()) System.out.println(r.getString(1));
+                }
+            }
             case "dashboard-invite" -> {
                 if (args.length != 3 && args.length != 4) throw new IllegalArgumentException("dashboard-invite PARTICIPANT EMAIL [DAYS]");
                 System.out.println(dashboardInvite(owner(), args[1], args[2], args.length == 4 ? Integer.parseInt(args[3]) : 7));

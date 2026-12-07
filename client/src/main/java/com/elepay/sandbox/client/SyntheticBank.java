@@ -47,16 +47,22 @@ public final class SyntheticBank {
         int handled = 0;
         var events = client.events(cursor);
         var m = Pattern.compile("\\{\"sequence\":(\\d+),\"transferId\":\"([0-9a-f-]{36})\",\"kind\":\"([A-Z_]+)\",\"sender\":\"[^\"]*\",\"receiver\":\"([^\"]*)\"").matcher(events.body());
+        // The cursor moves past an event only once it is handled, so a failed call (a timeout, a restart) is retried on
+        // the next pass instead of leaving the payment unanswered and its hold in place.
         while (m.find()) {
-            cursor = Math.max(cursor, Long.parseLong(m.group(1)));
+            long sequence = Long.parseLong(m.group(1));
             String kind = m.group(3);
-            if (!client.participant().equals(m.group(4)) || !("TRANSFER_RESERVED".equals(kind) || "INQUIRY_REQUIRED".equals(kind))) continue;
-            var delivery = client.delivery(UUID.fromString(m.group(2)));
-            if (delivery.status() != 200 || delivery.field("envelopeBase64") == null) continue;
-            var credit = Iso.readCredit(Base64.getDecoder().decode(delivery.field("envelopeBase64")));
-            boolean known = customers.containsKey(credit.creditorAccount());
-            var answer = client.submit("pacs.002", Iso.answer(client.participant(), credit, known, known ? null : "AC01"));
-            if (answer.status() < 300) { (known ? accepted : rejected).incrementAndGet(); handled++; }
+            if (client.participant().equals(m.group(4)) && ("TRANSFER_RESERVED".equals(kind) || "INQUIRY_REQUIRED".equals(kind))) {
+                var delivery = client.delivery(UUID.fromString(m.group(2)));
+                if (delivery.status() == 200 && delivery.field("envelopeBase64") != null) {
+                    var credit = Iso.readCredit(Base64.getDecoder().decode(delivery.field("envelopeBase64")));
+                    boolean known = customers.containsKey(credit.creditorAccount());
+                    var answer = client.submit("pacs.002", Iso.answer(client.participant(), credit, known, known ? null : "AC01"));
+                    if (answer.status() >= 300) throw new IllegalStateException("answer to " + credit.uetr() + " refused: HTTP " + answer.status() + " " + answer.body());
+                    (known ? accepted : rejected).incrementAndGet(); handled++;
+                }
+            }
+            cursor = Math.max(cursor, sequence);
         }
         var pending = client.pendingLookups(1);
         var l = Pattern.compile("\"lookupId\":\"([0-9a-f-]{36})\",\"requester\":\"[^\"]+\",\"account\":\"([^\"]+)\"").matcher(pending.body());

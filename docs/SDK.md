@@ -20,6 +20,11 @@ String outcome = client.awaitOutcome(credit.uetr(), Duration.ofSeconds(60));   /
 | `nameEnquiry`, `nameEnquiryStatus`, `pendingLookups`, `answerLookup` | `/v1/cop/*` | Confirmation of Payee in both directions |
 | `liquidity()`, `liquidityAlerts(cursor)` | `/v1/liquidity*` | your balance and low-balance alerts |
 | `settlementProof(uetr)` | `/v1/settlement-proof` | proof you can verify with `SettlementVerifier` and the scheme authority's public keys only |
+| `prepare(path, op, body, Forgery)` / `dispatch(prepared, verify)` | any | security testing: send a forged, tampered, stale or replayed request and read the raw reply (see [SECURITY-EVALUATION.md](SECURITY-EVALUATION.md)) |
+
+Payment messages are admitted asynchronously: HTTP 202 means the gateway accepted the message for processing, not that
+the payment is valid. Follow `status(requestId)` to its final state (`error` is set when it was rejected), or wait for the
+outcome event.
 
 `Iso.credit`, `Iso.answer` and `Iso.readCredit` build and read the messages the sandbox profile accepts.
 

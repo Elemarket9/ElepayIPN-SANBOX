@@ -85,17 +85,47 @@ public final class IpnClient {
 
     public String participant() { return config.participant(); }
 
+    /**
+     * What an attacker changes about a request. {@link #NONE} sends an honest request. Used by the security evaluation
+     * pack ({@code IsolationAttacks}) to check the gateway refuses each forgery.
+     */
+    public record Forgery(String claimedParticipant, Instant time, byte[] signedBody, boolean corruptPq, boolean dropEc) {
+        public static final Forgery NONE = new Forgery(null, null, null, false, false);
+        public static Forgery claiming(String participant) { return new Forgery(participant, null, null, false, false); }
+        public static Forgery at(Instant time) { return new Forgery(null, time, null, false, false); }
+        public static Forgery signing(byte[] otherBody) { return new Forgery(null, null, otherBody, false, false); }
+        public static Forgery flippedPq() { return new Forgery(null, null, null, true, false); }
+        public static Forgery droppedEc() { return new Forgery(null, null, null, false, true); }
+    }
+    /** A signed request ready to send; sending it twice is a replay. */
+    public record Prepared(HybridVerifier.Message message, HttpRequest request) {}
+
     /** Signs and sends one operation; refuses a reply whose response signature does not verify. */
-    public Reply send(String path, String operation, byte[] body) throws Exception {
-        var m = new HybridVerifier.Message(config.participant(), config.keyId(), operation, UUID.randomUUID(), Instant.now(), body);
-        byte[] input = HybridVerifier.signingInput(m, domain);
+    public Reply send(String path, String operation, byte[] body) throws Exception { return dispatch(prepare(path, operation, body, Forgery.NONE), true); }
+
+    public Prepared prepare(String path, String operation, byte[] body, Forgery f) throws Exception {
+        var m = new HybridVerifier.Message(f.claimedParticipant() == null ? config.participant() : f.claimedParticipant(), config.keyId(), operation,
+            UUID.randomUUID(), f.time() == null ? Instant.now() : f.time(), body);
+        byte[] input = HybridVerifier.signingInput(f.signedBody() == null ? m : new HybridVerifier.Message(m.participant(), m.keyId(), operation,
+            m.requestId(), m.timestamp(), f.signedBody()), domain);
         var b64 = Base64.getEncoder();
-        var request = HttpRequest.newBuilder(config.gateway().resolve(path)).timeout(Duration.ofSeconds(15))
+        byte[] pqSig = sign("ML-DSA-65", pq, input);
+        if (f.corruptPq()) pqSig[pqSig.length / 2] ^= 1;
+        var b = HttpRequest.newBuilder(config.gateway().resolve(path)).timeout(Duration.ofSeconds(15))
             .header("X-IPN-Operation", operation).header("X-IPN-Key", config.keyId()).header("X-IPN-Request", m.requestId().toString())
-            .header("X-IPN-Time", m.timestamp().toString()).header("X-IPN-PQ", b64.encodeToString(sign("ML-DSA-65", pq, input)))
-            .header("X-IPN-EC", b64.encodeToString(sign("SHA256withECDSA", ec, input)))
-            .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
-        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            .header("X-IPN-Time", m.timestamp().toString()).header("X-IPN-PQ", b64.encodeToString(pqSig));
+        if (!f.dropEc()) b.header("X-IPN-EC", b64.encodeToString(sign("SHA256withECDSA", ec, input)));
+        return new Prepared(m, b.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build());
+    }
+
+    /**
+     * Sends a prepared request. With {@code verify}, a reply whose response signature does not verify is refused;
+     * without it (attack checks only) the status and body are returned as received.
+     */
+    public Reply dispatch(Prepared p, boolean verify) throws Exception {
+        var m = p.message(); String operation = m.operation();
+        var response = http.send(p.request(), HttpResponse.BodyHandlers.ofString());
+        if (!verify) return new Reply(m.requestId(), operation, response.statusCode(), response.body());
         var h = response.headers(); var d = Base64.getDecoder();
         var keyId = h.firstValue("X-IPN-Response-Key");
         if (keyId.isEmpty()) throw new SecurityException("unsigned gateway response (HTTP " + response.statusCode() + ")");
@@ -114,7 +144,7 @@ public final class IpnClient {
     public Reply events(long cursor) throws Exception { return send("/v1/events", "ipn.events", Long.toString(cursor)); }
     public Reply delivery(UUID transfer) throws Exception { return send("/v1/delivery", "ipn.delivery", transfer.toString()); }
     public Reply participants() throws Exception { return send("/v1/participants", "ipn.directory.list", "0"); }
-    public Reply liquidity() throws Exception { return send("/v1/liquidity", "ipn.liquidity", ""); }
+    public Reply liquidity() throws Exception { return send("/v1/liquidity", "ipn.liquidity", "0"); }
     public Reply liquidityAlerts(long cursor) throws Exception { return send("/v1/liquidity/alerts", "ipn.liquidity.alerts", Long.toString(cursor)); }
     public Reply nameEnquiry(String receiver, String account) throws Exception { return send("/v1/cop/request", "ipn.cop.request", receiver + "|" + account); }
     public Reply nameEnquiryStatus(UUID lookupRequest, int waitSeconds) throws Exception { return send("/v1/cop/status", "ipn.cop.status", lookupRequest + "|" + waitSeconds); }

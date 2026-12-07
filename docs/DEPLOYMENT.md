@@ -30,6 +30,12 @@ Run inside the network container (`docker compose exec network bash`):
 | Revoke access | `/opt/ipn/runtime/admin.sh /var/lib/ipn/state revoke SBX-NAME "reason"` |
 | Logs | `state/logs/*.log` (one per process; JSON audit lines) |
 
+Revoked institutions keep their files, but `start.sh` gives them no gateway or worker on the next start.
+
+On a small VM every service opens its database connections at the same moment. The sandbox therefore allows 30 s for a
+connection (`SANDBOX_DB_CONNECT_TIMEOUT_SECONDS`, `SANDBOX_DB_POOL_CONNECTION_TIMEOUT_MS`; the engine's maximum is 60 s)
+instead of the engine's 5 s default.
+
 ## What is relaxed compared with production
 | Area | Sandbox | Production |
 | --- | --- | --- |

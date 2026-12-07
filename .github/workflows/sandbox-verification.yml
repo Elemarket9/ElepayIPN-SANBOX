@@ -77,6 +77,50 @@ jobs:
           export SANDBOX_OWNER_DB_USER=ipn_owner SANDBOX_OWNER_DB_PASSWORD=disposable-ci-only
           bash tests/onboarding.sh
           bash tests/funding.sh
+  security:
+    # Security evaluation pack (tests/security.sh): isolation attacks in both directions, revocation of credentials
+    # and of a live dashboard session, a crash drill that SIGKILLs every service and the database mid-burst, and a
+    # backup restored into a new database and checked by the witness. Database tools run inside the database container.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build engine and sandbox modules
+        run: |
+          set -euo pipefail
+          (cd engine && mvn -B -q package -DskipTests -pl ipn-app -am && mvn -B -q install -DskipTests -pl ipn-kernel,ipn-proof,ipn-iso20022 -am)
+          for m in signer admin client dashboard; do (cd $m && mvn -B -q package -Dmaven.test.skip); done
+      - name: Disposable PostgreSQL with TLS
+        run: |
+          set -euo pipefail
+          pw=$(openssl rand -hex 24); echo "::add-mask::$pw"; echo "PGPASSWORD=$pw" >> "$GITHUB_ENV"
+          docker run -d --name sbxpg --network host -e POSTGRES_USER=sbx_owner -e POSTGRES_PASSWORD="$pw" \
+            -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 -v "$PWD/deploy/postgres-tls.sh:/docker-entrypoint-initdb.d/00-tls.sh:ro" \
+            postgres:18 -c listen_addresses=127.0.0.1 -c port=55888
+          for i in $(seq 1 120); do
+            if openssl s_client -starttls postgres -connect 127.0.0.1:55888 </dev/null 2>/dev/null | openssl x509 > "$RUNNER_TEMP/db-root.pem" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          [[ -s "$RUNNER_TEMP/db-root.pem" ]]
+      - name: Security evaluation pack
+        run: |
+          set -euo pipefail
+          export PGUSER=sbx_owner SANDBOX_DB_PORT=55888 SANDBOX_DB_ROOTCERT="$RUNNER_TEMP/db-root.pem" SANDBOX_TEST_STATE="$RUNNER_TEMP/state"
+          export SANDBOX_DB_CRASH="docker kill sbxpg" SANDBOX_PG_TOOLS="docker exec -i -e PGUSER -e PGPASSWORD sbxpg"
+          export SANDBOX_DB_RESTART="docker start sbxpg && for i in \$(seq 1 60); do docker exec sbxpg pg_isready -q -h 127.0.0.1 -p 55888 && break; sleep 1; done"
+          bash tests/security.sh
+      - name: Service logs on failure
+        if: failure()
+        run: |
+          tail -n 60 "$RUNNER_TEMP"/state/logs/*.log || true
+          docker logs --tail 40 sbxpg || true
   compose:
     # The hosted stack as deployed: build the image, start PostgreSQL and every production service in containers,
     # quick-start two demo institutions, then run the smoke check from inside the network container.
