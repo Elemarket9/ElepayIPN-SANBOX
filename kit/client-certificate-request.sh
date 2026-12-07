@@ -8,6 +8,6 @@ participant=${1:?participant id, e.g. SBX-ACME-BANK}; out=${2:?output directory}
 mkdir -p "$out"; umask 077
 pass=$(cat "$STOREPASS_FILE")
 keytool -genkeypair -keystore "$out/client.p12" -storetype PKCS12 -storepass "$pass" -alias client \
-  -keyalg EC -groupname secp256r1 -dname "CN=$participant,O=ELEPAY IPN Sandbox Participant" -validity 90
+  -keyalg EC -groupname secp256r1 -dname "CN=$participant,O=ELEPAY IPN Sandbox Participant" -validity 365
 keytool -certreq -keystore "$out/client.p12" -storepass "$pass" -alias client -file "$out/client.csr"
 echo "Send $out/client.csr to the sandbox operator; keep $out/client.p12 private."

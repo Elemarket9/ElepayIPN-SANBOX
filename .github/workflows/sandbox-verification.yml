@@ -68,10 +68,44 @@ jobs:
           set -euo pipefail
           docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci -f - < sql/install-sandbox-onboarding.sql
           docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci -f - < sql/install-sandbox-funding.sql
+          (cd engine && mvn -B -q install -DskipTests -pl ipn-iso20022 -am)
           (cd admin && mvn -B package && mvn -B -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt)
+          (cd client && mvn -B package)
           export ADMIN_CP="admin/target/classes:$(cat admin/target/cp.txt)"
           export SANDBOX_PSQL="docker exec -i $POSTGRES_CONTAINER psql -X -q -v ON_ERROR_STOP=1 -U ipn_owner -d elepay_ipn_sandbox_ci"
           export SANDBOX_DB_URL=jdbc:postgresql://127.0.0.1:5432/elepay_ipn_sandbox_ci
           export SANDBOX_OWNER_DB_USER=ipn_owner SANDBOX_OWNER_DB_PASSWORD=disposable-ci-only
           bash tests/onboarding.sh
           bash tests/funding.sh
+  compose:
+    # The hosted stack as deployed: build the image, start PostgreSQL and every production service in containers,
+    # quick-start two demo institutions, then run the smoke check from inside the network container.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Start the sandbox
+        run: |
+          set -euo pipefail
+          printf 'SANDBOX_DB_PASSWORD=%s\nSANDBOX_PUBLIC_HOST=auto\nSANDBOX_DEMO=1\nSANDBOX_SYNTHETIC=0\n' "$(openssl rand -hex 24)" > deploy/.env
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+          for i in $(seq 1 180); do
+            if docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs network 2>/dev/null | grep -q "ELEPAY IPN sandbox running"; then break; fi
+            sleep 2
+          done
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs network | tail -20
+          sleep 10
+      - name: Smoke check through the production gateways
+        run: |
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec -T network bash -c '
+            . /opt/ipn/runtime/common.sh; s=/var/lib/ipn/state
+            sbx com.elepay.sandbox.client.NetworkCheck $s/bundles/SBX-DEMO-BANK $s/bundles/SBX-DEMO-WALLET \
+              sandbox-authority-1 $s/authority/authority-pq.spki $s/authority/authority-ec.spki'
+      - name: Service logs on failure
+        if: failure()
+        run: |
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs --tail 80
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec -T network bash -c 'tail -n 30 /var/lib/ipn/state/logs/*.log' || true

@@ -11,7 +11,7 @@ Invitation-only. Institutions generate their own keys; the operator never sees a
 | --- | --- | --- |
 | Invite | Operator | `sandbox-admin invite SBX-NAME "Legal Name" BANK ops@example.com 7` prints a one-time token. Only its SHA-256 is stored. Send it over a separate channel. |
 | Keys | Institution | `STOREPASS_FILE=... kit/client-certificate-request.sh SBX-NAME DIR` creates the TLS key and CSR. `java kit/ParticipantKeygen.java DIR` creates the ML-DSA-65 + ECDSA message keys. Send only `client.csr` and the `.spki` files. |
-| Certificate | Operator | `ops/client-ca.sh sign CA_DIR client.csr client.pem` issues a 90-day client certificate. |
+| Certificate | Operator | `ops/client-ca.sh sign CA_DIR client.csr client.pem SBX-NAME` issues a 1-year client certificate naming `urn:elepay:participant:SBX-NAME`, the identity every gateway connection is checked against. |
 | Register | Operator | `sandbox-admin register TOKEN client.pem message-pq.spki message-ec.spki KEY_ID RESPONSE_KEY_DIR OUT_DIR` claims the invitation once. It then checks the certificate against the CA, attests the message keys under the sandbox scheme authority (bound to `elepay-ipn-sandbox-v1`), and creates the engine participant, certificate, key, attestation, rate limits, risk policy, a gateway login and the gateway's response keys, all in one transaction. The gateway password is written to `OUT_DIR/SBX-NAME.gateway-password` (0600). |
 | Revoke | Operator | `sandbox-admin revoke SBX-NAME "reason"` calls the engine's emergency functions (disable the gateway, revoke the certificate and keys, revoke response keys), then closes the login. |
 

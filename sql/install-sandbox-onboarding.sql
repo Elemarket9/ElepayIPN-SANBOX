@@ -23,7 +23,7 @@ CREATE TABLE sandbox.invitations(
  expires_at timestamptz NOT NULL,
  used_at timestamptz,
  revoked_at timestamptz,
- CHECK(expires_at>created_at AND expires_at<=created_at+interval '30 days')
+ CHECK(expires_at>created_at AND expires_at<=created_at+interval '30 days 1 minute')
 );
 CREATE UNIQUE INDEX invitations_open_participant ON sandbox.invitations(participant) WHERE used_at IS NULL AND revoked_at IS NULL;
 

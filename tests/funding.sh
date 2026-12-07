@@ -20,7 +20,7 @@ java kit/ParticipantKeygen.java "$work/authority" authority >/dev/null
 for bank in SBX-FUND-A SBX-FUND-B; do
   d="$work/$bank"; java kit/ParticipantKeygen.java "$d/response" response >/dev/null   # each gateway signs with its own key
   kit/client-certificate-request.sh "$bank" "$d" >/dev/null 2>&1; java kit/ParticipantKeygen.java "$d" >/dev/null
-  ops/client-ca.sh sign "$work/ca" "$d/client.csr" "$d/client.pem" >/dev/null 2>&1
+  ops/client-ca.sh sign "$work/ca" "$d/client.csr" "$d/client.pem" "$bank" >/dev/null 2>&1
   token=$(run SandboxAdmin invite "$bank" "Synthetic ${bank#SBX-}" BANK ops@example.org 1)
   run SandboxAdmin register "$token" "$d/client.pem" "$d/message-pq.spki" "$d/message-ec.spki" k1 "$d/response" "$work/out" >/dev/null
 done

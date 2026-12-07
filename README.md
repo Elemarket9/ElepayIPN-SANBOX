@@ -6,7 +6,7 @@ Engine baseline: [bac3a4d59e620ba8f3030e6e7bc095109c8caf50](https://github.com/E
 
 Target total net synthetic issuance ceiling: **GHS 5,000,000,000.00**. No production credentials, real account information, real Ghana Card data or live settlement connections. Keep the existing production guards, domain-bound signatures and independent authority intact. Do not expose the development gateway.
 
-Status: foundation only. No external sandbox is deployed or approved for use. No funds have been issued.
+Status: the full stack runs end to end in CI (containers, production mode, synthetic funds). It is not deployed yet: see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). No real funds, ever.
 
 ## Sandbox signer (`signer/`)
 
@@ -21,3 +21,9 @@ java -cp sandbox-signer.jar com.elepay.sandbox.signer.SignerDaemon /var/lib/ipn-
 ## Onboarding (`admin/`, `kit/`, `ops/`)
 
 Invitation-only onboarding: see [docs/ONBOARDING.md](docs/ONBOARDING.md). Institutions generate their own TLS and message keys with `kit/`. The operator issues client certificates with `ops/client-ca.sh` and registers institutions with `sandbox-admin`, which records the engine participant, certificate, attested key, gateway login and response keys in one transaction. Revocation goes through the engine's own emergency functions.
+
+## Hosting, SDK and simulated banks
+
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): one-host Docker Compose deployment, operator commands, and what is relaxed compared with production.
+- [docs/SDK.md](docs/SDK.md): `IpnClient` for institutions, ISO 20022 helpers, `SyntheticBank`, and the `NetworkCheck` smoke test.
+- `runtime/`: `init.sh`, `quickstart.sh`, `faucet.sh`, `admin.sh` and `start.sh`. They work from a checkout or inside the image.
