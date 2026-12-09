@@ -77,3 +77,7 @@ These are kept as in production, so test findings carry over:
 - The independent authority, finality and witness all run.
 - Money comes only from signed funding under the GH₵5bn ceiling.
 - The engine runs its real production code.
+
+## Interrupted bootstrap and simulator supervision
+
+An interrupted first-time initialisation or funding leaves `.bootstrap-in-progress` in the state volume. Startup fails closed; inspect the database, funding journal and state before recovery. Do not delete the marker just to force startup. Use a known consistent backup or a separate fresh synthetic environment. A persisted certificate host differing from the configured host also prevents startup. Only active built-in demo identities run as simulated banks. Run `bash tests/bootstrap-regression.sh` for shell-level regression checks; the real network security suite remains mandatory.
