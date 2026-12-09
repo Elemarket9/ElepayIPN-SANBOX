@@ -99,9 +99,12 @@ public final class SyntheticBank {
         System.out.println("synthetic bank " + client.participant() + " serving " + bank.customers().size() + " synthetic customers"
             + (perMinute > 0 ? ", sending " + perMinute + " payments a minute to " + receivers : ""));
         long nextPayment = System.nanoTime();
+        long lastReported = 0;
+        long lastErrorLog = 0;
+        long retryDelay = 1000;
         while (true) {
             try {
-                bank.serveOnce();
+                int handled = bank.serveOnce();
                 if (perMinute > 0 && !receivers.isEmpty() && System.nanoTime() >= nextPayment) {
                     String to = receivers.get(random.nextInt(receivers.size()));
                     String account = String.format("%s-%06d", to.replace("SBX-", ""), 1 + random.nextInt(500));
@@ -109,12 +112,22 @@ public final class SyntheticBank {
                     if (name != null) bank.pay(to, account, name, BigDecimal.valueOf(100 + random.nextInt(500_000), 2));
                     nextPayment = System.nanoTime() + Duration.ofMinutes(1).toNanos() / perMinute;
                 }
+                retryDelay = 1000;
+                if (handled == 0) Thread.sleep(100);
             } catch (Exception e) {
-                System.err.println("synthetic bank " + client.participant() + ": " + e.getMessage());
-                Thread.sleep(1000);
+                long now = System.nanoTime();
+                if (lastErrorLog == 0 || now - lastErrorLog >= Duration.ofSeconds(30).toNanos()) {
+                    System.err.println("synthetic bank " + client.participant() + ": " + e.getMessage());
+                    lastErrorLog = now;
+                }
+                Thread.sleep(retryDelay);
+                retryDelay = Math.min(10000, retryDelay * 2);
             }
-            if (bank.accepted() + bank.rejected() + bank.lookups() > 0 && (bank.accepted() + bank.rejected()) % 100 == 0)
+            long total = bank.accepted() + bank.rejected() + bank.lookups();
+            if (total - lastReported >= 100) {
                 System.out.println("accepted " + bank.accepted() + ", rejected " + bank.rejected() + ", lookups answered " + bank.lookups());
+                lastReported = total;
+            }
         }
     }
     static String utf8(byte[] b) { return new String(b, StandardCharsets.UTF_8); }
