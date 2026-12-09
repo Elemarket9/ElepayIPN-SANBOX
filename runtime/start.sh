@@ -85,8 +85,11 @@ done
 # Simulate only explicitly created demo identities, never a partner's onboarding bundle.
 # Wait for listeners instead of guessing a fixed delay. Simulators join the same supervision group.
 if [[ "${SANDBOX_SYNTHETIC:-0}" == 1 ]]; then
-  probe=$bind
-  [[ "$probe" == 0.0.0.0 ]] && probe=127.0.0.1
+  synthetic_opts=()
+  if [[ -n "${SANDBOX_PUBLIC_HOST:-}" && ! "$SANDBOX_PUBLIC_HOST" =~ ^[0-9.]+$ && "$SANDBOX_PUBLIC_HOST" != *:* ]]; then
+    printf '%s %s\n' "$bind" "$SANDBOX_PUBLIC_HOST" > "$run/synthetic.hosts"
+    synthetic_opts+=("-Djdk.net.hosts.file=$run/synthetic.hosts")
+  fi
   for bank in SBX-DEMO-BANK SBX-DEMO-WALLET; do
     port=${demo_ports[$bank]:-}
     [[ -n "$port" ]] || continue
@@ -97,7 +100,7 @@ if [[ "${SANDBOX_SYNTHETIC:-0}" == 1 ]]; then
       for pid in "${pids[@]}"; do
         kill -0 "$pid" 2>/dev/null || { echo "Sandbox process exited during startup" >&2; exit 1; }
       done
-      if (exec 3<>"/dev/tcp/$probe/$port") 2>/dev/null; then ready=1; break; fi
+      if (exec 3<>"/dev/tcp/$bind/$port") 2>/dev/null; then ready=1; break; fi
       sleep 1
     done
     [[ "$ready" == 1 ]] || { echo "Gateway $bank did not become ready" >&2; exit 1; }
@@ -105,7 +108,7 @@ if [[ "${SANDBOX_SYNTHETIC:-0}" == 1 ]]; then
     for peer in SBX-DEMO-BANK SBX-DEMO-WALLET; do
       if [[ "$peer" != "$bank" && -n "${demo_ports[$peer]:-}" ]]; then peers+=("$peer"); fi
     done
-    launch "synthetic-$bank" java -cp "$SANDBOX_CP" com.elepay.sandbox.client.SyntheticBank "$bundle" "${SANDBOX_SYNTHETIC_RATE:-0}" "${peers[@]}"
+    launch "synthetic-$bank" java "${synthetic_opts[@]}" -cp "$SANDBOX_CP" com.elepay.sandbox.client.SyntheticBank "$bundle" "${SANDBOX_SYNTHETIC_RATE:-0}" "${peers[@]}"
   done
 fi
 echo "ELEPAY IPN sandbox running: ${#pids[@]} processes, $index institution gateway(s) on $bind; logs in $logs"

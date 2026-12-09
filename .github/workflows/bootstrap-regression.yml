@@ -33,4 +33,6 @@ jobs:
           assert all(p['host_ip'] == '127.0.0.1' for p in ports), ports
           assert {int(p['target']) for p in ports} == {18440, 18443, 18444}, ports
           assert cfg['services']['network']['environment']['SANDBOX_PUBLIC_HOST'] == 'localhost'
+          bind_ip = cfg['services']['network']['environment'].get('SANDBOX_BIND_IP')
+          assert bind_ip not in ('0.0.0.0', '::', '127.0.0.1', '::1'), bind_ip
           PY

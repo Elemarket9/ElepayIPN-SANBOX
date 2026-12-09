@@ -18,10 +18,11 @@ services:
   network:
     mem_limit: ${SANDBOX_NETWORK_MEMORY_LIMIT:-2700m}
     environment:
-      # All services share the DB network namespace. Local clients and SSH-forwarded
-      # clients use localhost, matching the certificate SAN; no TLS checks are disabled.
+      # All services share the DB network namespace. Gateways bind to the container's
+      # non-loopback interface (enforced by ProductionGatewayService); Docker publishes
+      # only 127.0.0.1:18440/18443/18444 on the host. Local and SSH-forwarded clients
+      # use localhost, matching the certificate SAN; no TLS checks are disabled.
       SANDBOX_PUBLIC_HOST: localhost
-      SANDBOX_BIND_IP: "0.0.0.0"
       SANDBOX_DASHBOARD_PORT: "18440"
       SANDBOX_DEMO: "1"
       SANDBOX_SYNTHETIC: "1"
