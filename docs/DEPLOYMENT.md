@@ -19,6 +19,31 @@ On first start the network container:
 
 Open port 18440 (dashboard, see [DASHBOARD.md](DASHBOARD.md)) and ports 18443–18462 to testers only, and keep everything else closed. The database listens on 127.0.0.1 inside the containers' shared network namespace and is never published.
 
+## Restricted VPS profile (2 vCPU / 4 GiB RAM)
+
+This optional profile is for a fresh, invitation-only, synthetic sandbox. It keeps every engine role, independent authority, witness and signer, and preserves TLS and signed messages. It does not change the upstream engine. Use Docker Compose 2.24.4 or newer (the port list uses `!override`).
+
+```sh
+# On a trusted build machine with more RAM, build the image from the pinned engine submodule.
+git submodule update --init --recursive
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env build network
+# Transfer the resulting image to the VPS with docker save/load if building there is too expensive.
+# On the VPS (with the same checkout, environment and image):
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.restricted.yml --env-file deploy/.env up -d --no-build
+```
+
+Use a newly initialised sandbox volume: the profile issues certificates for `localhost`, rather than the public VPS name. Do not reuse a volume with certificates issued for another host or delete an existing volume to change its identity. Only the two demo gateways and dashboard are published, bound to the VPS loopback. The PostgreSQL listener remains private. With an authorised SSH account, forward the three ports from your local workstation:
+
+```sh
+ssh -N -L 127.0.0.1:18440:127.0.0.1:18440 -L 127.0.0.1:18443:127.0.0.1:18443 -L 127.0.0.1:18444:127.0.0.1:18444 USER@VPS
+```
+
+Open `https://localhost:18440` using the sandbox gateway CA and an invitation. Clients use their individual bundles and the corresponding localhost gateway port; do not disable certificate or hostname verification. Do not expose these ports externally or share demo private keys with unauthorised parties. The SSH-only configuration requires no public HTTP, HTTPS or outbound mail. Public institutional HTTPS access is a separate deployment task.
+
+The initial container memory ceilings are 2700 MiB (network) and 640 MiB (PostgreSQL), leaving approximately 756 MiB on a 4-GiB host before other overhead. JVM maximum heap defaults to 128 MiB per Java process with Serial GC and two active processors; PostgreSQL uses 96 MB shared buffers and 2 MB work memory. These are **unverified starting budgets, not capacity claims**. Tune via the `SANDBOX_*_MEMORY_LIMIT`, `SANDBOX_JAVA_TOOL_OPTIONS`, `SANDBOX_POSTGRES_SHARED_BUFFERS` and `SANDBOX_POSTGRES_WORK_MEM` environment variables. The demo pair answers payments but does not generate background payment traffic. The profile does not support adding more externally reachable gateways without updating the tunnel and resource plan.
+
+Before inviting partners, verify successful cold start, both synthetic banks responding, signed end-to-end settlement and rejection, crash/restart recovery and conservation, dashboard authentication, and stable memory and CPU under demo traffic. Check `docker stats --no-stream`, container OOM/restarts, database connections and runtime logs. If memory is inadequate, adjust the deployment or use a larger VPS; do not disable a security role or TLS check to fit the host.
+
 ## Operate
 Run inside the network container (`docker compose exec network bash`):
 
