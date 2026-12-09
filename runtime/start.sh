@@ -12,8 +12,15 @@ run=$state/run logs=$state/logs; mkdir -p "$run" "$logs"
 rm -f "$run"/*.sock
 pin=$state/secrets/signer.pin
 pids=()
-stop() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
-trap stop EXIT INT TERM
+stop() {
+  if (( ${#pids[@]} )); then
+    kill "${pids[@]}" 2>/dev/null || true
+    wait "${pids[@]}" 2>/dev/null || true
+  fi
+}
+trap stop EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 launch() {   # name, then env assignments and the command
   local name=$1; shift
   # Every service starts at once; on a small VM the first database connections can take longer than the engine's
@@ -27,7 +34,12 @@ signer() {   # name, key dir, aliases...
   local name=$1 dir=$2; shift 2
   launch "signer-$name" java -cp "$SANDBOX_SIGNER_JAR" com.elepay.sandbox.signer.SignerDaemon "$dir" "$run/$name.sock" "$pin" "$@"
   printf 'security.provider.13=com.elepay.sandbox.signer.SandboxSignerProvider %s\n' "$run/$name.sock" > "$run/$name.security"
-  for _ in $(seq 1 100); do [[ -S "$run/$name.sock" ]] && return 0; sleep 0.1; done
+  local pid=${pids[-1]}
+  for ((attempt=0; attempt<${SANDBOX_SIGNER_READY_ATTEMPTS:-300}; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    [[ -S "$run/$name.sock" ]] && return 0
+    sleep 0.1
+  done
   echo "signer $name did not start; see $logs/signer-$name.log" >&2; return 1
 }
 db() { echo "${1}_URL=$SANDBOX_DB_URL" "${1}_USER=$2" "${1}_PASSWORD_FILE=$3"; }   # engine prefix, login, password file
@@ -51,6 +63,7 @@ launch dashboard DASHBOARD_BIND="$bind:${SANDBOX_DASHBOARD_PORT:-18440}" DASHBOA
 # to connect would otherwise stop the whole network on the next restart.
 revoked=$(sbx com.elepay.sandbox.admin.SandboxAdmin revoked)
 index=0
+declare -A demo_ports=()
 for portfile in "$state"/signer/*/gateway.port; do
   [[ -e "$portfile" ]] || continue
   dir=$(dirname "$portfile"); bank=$(basename "$dir"); lower=$(tr 'A-Z-' 'a-z_' <<<"$bank"); port=$(cat "$portfile")
@@ -64,7 +77,41 @@ for portfile in "$state"/signer/*/gateway.port; do
     $(ipn "$run/$bank.security" gateway-production "$bank")
   launch "clearing-$bank" $(db IPN_DB ipn_app "$state/secrets/app.pw") IPN_HEALTH_PORT=$((9100 + index)) \
     $(ipn "" clearing-production "$bank")
+  if [[ "$bank" == SBX-DEMO-BANK || "$bank" == SBX-DEMO-WALLET ]]; then
+    demo_ports[$bank]=$port
+  fi
   index=$((index + 1))
 done
+# Simulate only explicitly created demo identities, never a partner's onboarding bundle.
+# Wait for listeners instead of guessing a fixed delay. Simulators join the same supervision group.
+if [[ "${SANDBOX_SYNTHETIC:-0}" == 1 ]]; then
+  synthetic_opts=()
+  if [[ -n "${SANDBOX_PUBLIC_HOST:-}" && ! "$SANDBOX_PUBLIC_HOST" =~ ^[0-9.]+$ && "$SANDBOX_PUBLIC_HOST" != *:* ]]; then
+    printf '%s %s\n' "$bind" "$SANDBOX_PUBLIC_HOST" > "$run/synthetic.hosts"
+    synthetic_opts+=("-Djdk.net.hosts.file=$run/synthetic.hosts")
+  fi
+  for bank in SBX-DEMO-BANK SBX-DEMO-WALLET; do
+    port=${demo_ports[$bank]:-}
+    [[ -n "$port" ]] || continue
+    bundle=$state/bundles/$bank
+    [[ -f "$bundle/institution.properties" ]] || { echo "Missing demo bundle: $bank" >&2; exit 1; }
+    ready=0
+    for ((attempt=0; attempt<${SANDBOX_GATEWAY_READY_SECONDS:-180}; attempt++)); do
+      for pid in "${pids[@]}"; do
+        kill -0 "$pid" 2>/dev/null || { echo "Sandbox process exited during startup" >&2; exit 1; }
+      done
+      if (exec 3<>"/dev/tcp/$bind/$port") 2>/dev/null; then ready=1; break; fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]] || { echo "Gateway $bank did not become ready" >&2; exit 1; }
+    peers=()
+    for peer in SBX-DEMO-BANK SBX-DEMO-WALLET; do
+      if [[ "$peer" != "$bank" && -n "${demo_ports[$peer]:-}" ]]; then peers+=("$peer"); fi
+    done
+    launch "synthetic-$bank" java "${synthetic_opts[@]}" -cp "$SANDBOX_CP" com.elepay.sandbox.client.SyntheticBank "$bundle" "${SANDBOX_SYNTHETIC_RATE:-0}" "${peers[@]}"
+  done
+fi
 echo "ELEPAY IPN sandbox running: ${#pids[@]} processes, $index institution gateway(s) on $bind; logs in $logs"
-wait -n "${pids[@]}"; echo "a sandbox process exited; stopping the network (see $logs)" >&2; exit 1
+if wait -n "${pids[@]}"; then status=0; else status=$?; fi
+echo "a sandbox process exited (status $status); stopping the network (see $logs)" >&2
+exit 1

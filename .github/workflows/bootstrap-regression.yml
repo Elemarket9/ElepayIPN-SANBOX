@@ -1,0 +1,38 @@
+name: Sandbox bootstrap regression
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check shell syntax
+        run: |
+          bash -n runtime/container-entrypoint.sh
+          bash -n runtime/start.sh
+          bash -n tests/bootstrap-regression.sh
+      - name: Bootstrap regression
+        run: bash tests/bootstrap-regression.sh
+      - name: Validate restricted deployment
+        env:
+          SANDBOX_DB_PASSWORD: ci-config-validation-only
+          SANDBOX_PUBLIC_HOST: localhost
+        run: |
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.restricted.yml config --format json > /tmp/sandbox-compose.json
+          python3 - <<'PY'
+          import json
+          with open('/tmp/sandbox-compose.json') as f:
+              cfg = json.load(f)
+          ports = cfg['services']['postgres']['ports']
+          assert len(ports) == 3, ports
+          assert all(p['host_ip'] == '127.0.0.1' for p in ports), ports
+          assert {int(p['target']) for p in ports} == {18440, 18443, 18444}, ports
+          assert cfg['services']['network']['environment']['SANDBOX_PUBLIC_HOST'] == 'localhost'
+          bind_ip = cfg['services']['network']['environment'].get('SANDBOX_BIND_IP')
+          assert bind_ip not in ('0.0.0.0', '::', '127.0.0.1', '::1'), bind_ip
+          PY

@@ -1,0 +1,30 @@
+# Restricted 2-vCPU / 4-GiB demo host. Compose >= 2.24.4 required for !override.
+# Always use together with docker-compose.yml; fresh sandbox state only.
+services:
+  postgres:
+    mem_limit: ${SANDBOX_POSTGRES_MEMORY_LIMIT:-640m}
+    command:
+      - postgres
+      - -c
+      - listen_addresses=127.0.0.1
+      - -c
+      - shared_buffers=${SANDBOX_POSTGRES_SHARED_BUFFERS:-96MB}
+      - -c
+      - work_mem=${SANDBOX_POSTGRES_WORK_MEM:-2MB}
+    ports: !override
+      - "127.0.0.1:18440:18440"
+      - "127.0.0.1:18443:18443"
+      - "127.0.0.1:18444:18444"
+  network:
+    mem_limit: ${SANDBOX_NETWORK_MEMORY_LIMIT:-2700m}
+    environment:
+      # All services share the DB network namespace. Gateways bind to the container's
+      # non-loopback interface (enforced by ProductionGatewayService); Docker publishes
+      # only 127.0.0.1:18440/18443/18444 on the host. Local and SSH-forwarded clients
+      # use localhost, matching the certificate SAN; no TLS checks are disabled.
+      SANDBOX_PUBLIC_HOST: localhost
+      SANDBOX_DASHBOARD_PORT: "18440"
+      SANDBOX_DEMO: "1"
+      SANDBOX_SYNTHETIC: "1"
+      SANDBOX_SYNTHETIC_RATE: "0"
+      JAVA_TOOL_OPTIONS: "${SANDBOX_JAVA_TOOL_OPTIONS:--Xms16m -Xmx128m -XX:+UseSerialGC -XX:ActiveProcessorCount=2}"
